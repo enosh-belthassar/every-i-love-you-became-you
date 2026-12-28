@@ -65,10 +65,10 @@
       heroOuter: "rgba(32, 96, 224, 0.55)",
       stops: [
         [0.0, [1, 3, 12]],
-        [0.14, [6, 18, 52]],
-        [0.36, [24, 68, 166]],
-        [0.62, [96, 158, 255]],
-        [0.84, [214, 234, 255]],
+        [0.12, [10, 28, 78]],
+        [0.32, [40, 96, 206]],
+        [0.54, [132, 188, 255]],
+        [0.76, [228, 242, 255]],
         [1.0, [255, 255, 255]],
       ],
     },
@@ -266,9 +266,9 @@
     phraseMode: "multi", // "multi" | "custom"
     customPhrase: "I love you",
     fontSize: 9,
-    glow: 0.95,
-    contrast: 1.25,
-    brightness: 1.05,
+    glow: 1.15,
+    contrast: 1.3,
+    brightness: 1.18,
     openingCaption: "before 2026 ends, I made this for you",
     showCodeCard: true,
     userForcedCodeCard: false,
@@ -476,8 +476,8 @@
   // ---------------------------------------------------------------------------
   function buildTextAtlas() {
     const scale = ATLAS_W / WORLD_W; // 1.25x oversampled for crisp zoom
-    const pxSize = state.fontSize * scale * 1.18;
-    const lineHeight = pxSize * 1.06;
+    const pxSize = state.fontSize * scale * 1.24;
+    const lineHeight = pxSize * 1.01;
 
     textCtx.fillStyle = "#000000";
     textCtx.fillRect(0, 0, ATLAS_W, ATLAS_H);
@@ -514,7 +514,7 @@
     for (let r = 0; r < totalRows; r++) {
       const y = (r + 0.5) * lineHeight;
       const isHeroRow = r === heroRowIdx;
-      const gapBase = Math.max(3, pxSize * 0.34);
+      const gapBase = Math.max(2.5, pxSize * 0.27);
 
       if (isHeroRow) {
         // Place hero phrase EXACTLY centered on the hero row so zoom-out matches seamlessly
@@ -700,9 +700,9 @@
         l = Math.pow(l, 0.94);
 
         // Soft elliptical vignette for user uploads
-        const r2 = nx * nx * 0.78 + ny2 * 1.1;
-        if (r2 > 0.7) {
-          l *= clamp(1 - (r2 - 0.7) * 0.55, 0.15, 1);
+        const r2 = nx * nx * 0.72 + ny2 * 0.95;
+        if (r2 > 0.78) {
+          l *= clamp(1 - (r2 - 0.78) * 0.45, 0.2, 1);
         }
 
         const idx = (l * 255) | 0;
@@ -946,13 +946,13 @@
 
     // 1. Soft atmospheric portrait aura underneath the words
     if (portraitMix > 0.02) {
-      drawWorldImage(gradeCanvas, 1.0, 0.24 * portraitMix, "source-over");
+      drawWorldImage(gradeCanvas, 1.0, 0.28 * portraitMix, "source-over");
     }
 
     // 2. Uniform glowing text wall (erupts around hero word during pull-out)
     const wallFade = isTimelineNow ? smoothstep(0.95, 1.85, state.timelineT) : 1.0;
     if (portraitMix < 0.995 && wallFade > 0.01) {
-      const flatAlpha = (1 - portraitMix) * 0.9 * wallFade;
+      const flatAlpha = (1 - portraitMix) * 0.92 * wallFade;
       drawWorldImage(flatCanvas, 1.0, flatAlpha, "lighter");
     }
 
@@ -964,8 +964,8 @@
     // 4. Multi-pass luminous bloom pyramid
     const glowAmt = state.glow;
     if (glowAmt > 0.01) {
-      const gA = (0.42 + 0.16 * Math.sin(state.elapsedSec * 1.4)) * glowAmt * Math.max(0.25, portraitMix);
-      const gB = 0.52 * glowAmt * Math.max(0.28, portraitMix);
+      const gA = (0.58 + 0.14 * Math.sin(state.elapsedSec * 1.4)) * glowAmt * Math.max(0.25, portraitMix);
+      const gB = 0.72 * glowAmt * Math.max(0.28, portraitMix);
       if (portraitMix > 0.02) {
         drawWorldImage(bloomA, 1.0, gA, "lighter");
         drawWorldImage(bloomB, 1.0, gB, "lighter");
