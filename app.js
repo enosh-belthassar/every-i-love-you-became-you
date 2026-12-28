@@ -165,8 +165,10 @@
   const COMP_W = 1600;
   const COMP_H = 900;
 
-  // Timeline total duration (seconds)
-  const TIMELINE_END = 14.5;
+  // Timeline total duration (seconds) — lets full 11.3s finale video play cleanly
+  const FINALE_START = 5.5;
+  const FINALE_FADE_END = 6.4;
+  const TIMELINE_END = 17.2;
 
   // ---------------------------------------------------------------------------
   // DOM references
@@ -184,6 +186,7 @@
   const dropZone = document.getElementById("dropZone");
   const fileInput = document.getElementById("fileInput");
   const globalDropOverlay = document.getElementById("globalDropOverlay");
+  const defaultFinaleVideo = document.getElementById("defaultFinaleVideo");
   const userVideo = document.getElementById("userVideo");
 
   const btnReplay = document.getElementById("btnReplay");
@@ -281,6 +284,8 @@
     userImg: null,
     videoUrl: null,
     videoPlaying: false,
+    finaleVideoStarted: false,
+    finaleVideoBlocked: false,
 
     // Atlas metadata
     phraseCount: 0,
@@ -640,12 +645,58 @@
   }
 
   // ---------------------------------------------------------------------------
+  // Helper: draw default photo (closed/open) cleanly
+  // ---------------------------------------------------------------------------
+  function drawDefaultPhoto(ctx, eyesOpen, alpha = 1) {
+    if (state.defaultOpenImg) {
+      const openImg = state.defaultOpenImg;
+      const closedImg = state.defaultClosedImg || openImg;
+      if (eyesOpen <= 0.01) {
+        drawCover(ctx, closedImg, closedImg.naturalWidth, closedImg.naturalHeight, LIGHT_W, LIGHT_H, alpha);
+      } else if (eyesOpen >= 0.99) {
+        drawCover(ctx, openImg, openImg.naturalWidth, openImg.naturalHeight, LIGHT_W, LIGHT_H, alpha);
+      } else {
+        drawCover(ctx, closedImg, closedImg.naturalWidth, closedImg.naturalHeight, LIGHT_W, LIGHT_H, alpha);
+        drawCover(ctx, openImg, openImg.naturalWidth, openImg.naturalHeight, LIGHT_W, LIGHT_H, eyesOpen * alpha);
+      }
+    } else {
+      drawProceduralEyes(ctx, LIGHT_W, LIGHT_H, eyesOpen);
+    }
+  }
+
+  // How strongly the built-in eyes finale video is blended in (0..1)
+  function getFinaleVideoMix() {
+    if (state.sourceType !== "default" || state.finaleVideoBlocked) return 0;
+    if (!defaultFinaleVideo || defaultFinaleVideo.readyState < 2) return 0;
+    if (state.interactive) return 1;
+    if (!state.playingTimeline) return 1;
+    return smoothstep(FINALE_START, FINALE_FADE_END, state.timelineT);
+  }
+
+  // ---------------------------------------------------------------------------
   // Update color-graded portrait mosaic & multi-pass bloom pyramid
   // ---------------------------------------------------------------------------
   function updatePortraitMosaic(eyesOpen) {
     sampleCtx.fillStyle = "#000000";
     sampleCtx.fillRect(0, 0, LIGHT_W, LIGHT_H);
 
+    // Trigger built-in finale video once we reach the eyes finale beat
+    const shouldRunFinale =
+      state.sourceType === "default" &&
+      !state.finaleVideoBlocked &&
+      defaultFinaleVideo &&
+      (state.interactive || !state.playingTimeline || state.timelineT >= FINALE_START - 0.15);
+
+    if (shouldRunFinale && !state.finaleVideoStarted) {
+      state.finaleVideoStarted = true;
+      try {
+        defaultFinaleVideo.currentTime = 0;
+        defaultFinaleVideo.muted = true;
+        defaultFinaleVideo.play().catch(() => {});
+      } catch (_) {}
+    }
+
+    let finaleMix = 0;
     if (state.sourceType === "video" && userVideo.readyState >= 2) {
       drawCover(sampleCtx, userVideo, userVideo.videoWidth, userVideo.videoHeight, LIGHT_W, LIGHT_H, 1);
     } else if (state.sourceType === "image" && state.userImg) {
@@ -658,23 +709,48 @@
         LIGHT_H,
         1
       );
-    } else if (state.defaultOpenImg) {
-      const openImg = state.defaultOpenImg;
-      const closedImg = state.defaultClosedImg || openImg;
-      if (eyesOpen <= 0.01) {
-        drawCover(sampleCtx, closedImg, closedImg.naturalWidth, closedImg.naturalHeight, LIGHT_W, LIGHT_H, 1);
-      } else if (eyesOpen >= 0.99) {
-        drawCover(sampleCtx, openImg, openImg.naturalWidth, openImg.naturalHeight, LIGHT_W, LIGHT_H, 1);
-      } else {
-        drawCover(sampleCtx, closedImg, closedImg.naturalWidth, closedImg.naturalHeight, LIGHT_W, LIGHT_H, 1);
-        drawCover(sampleCtx, openImg, openImg.naturalWidth, openImg.naturalHeight, LIGHT_W, LIGHT_H, eyesOpen);
-      }
     } else {
-      drawProceduralEyes(sampleCtx, LIGHT_W, LIGHT_H, eyesOpen);
+      finaleMix = getFinaleVideoMix();
+      if (finaleMix <= 0.01) {
+        drawDefaultPhoto(sampleCtx, eyesOpen, 1);
+      } else if (finaleMix >= 0.99) {
+        drawCover(
+          sampleCtx,
+          defaultFinaleVideo,
+          defaultFinaleVideo.videoWidth,
+          defaultFinaleVideo.videoHeight,
+          LIGHT_W,
+          LIGHT_H,
+          1
+        );
+      } else {
+        drawDefaultPhoto(sampleCtx, eyesOpen, 1);
+        drawCover(
+          sampleCtx,
+          defaultFinaleVideo,
+          defaultFinaleVideo.videoWidth,
+          defaultFinaleVideo.videoHeight,
+          LIGHT_W,
+          LIGHT_H,
+          finaleMix
+        );
+      }
     }
 
     // Apply luminance grading + active theme RGB LUT + soft radial vignette
-    const src = sampleCtx.getImageData(0, 0, LIGHT_W, LIGHT_H).data;
+    let src;
+    try {
+      src = sampleCtx.getImageData(0, 0, LIGHT_W, LIGHT_H).data;
+    } catch (_) {
+      // Fallback for strict local file:// video CORS tainting — keep crisp bundled photo
+      state.finaleVideoBlocked = true;
+      finaleMix = 0;
+      sampleCtx.fillStyle = "#000000";
+      sampleCtx.fillRect(0, 0, LIGHT_W, LIGHT_H);
+      drawDefaultPhoto(sampleCtx, eyesOpen, 1);
+      src = sampleCtx.getImageData(0, 0, LIGHT_W, LIGHT_H).data;
+    }
+
     const dst = gradeImgData.data;
     const lut = state.lut;
     const contrast = state.contrast;
@@ -691,7 +767,13 @@
       const ny2 = ny * ny;
       for (let x = 0; x < LIGHT_W; x++) {
         const nx = (x * invW - 0.5) * 2;
-        const lumRaw = (0.299 * src[p] + 0.587 * src[p + 1] + 0.114 * src[p + 2]) / 255;
+        let lumRaw = (0.299 * src[p] + 0.587 * src[p + 1] + 0.114 * src[p + 2]) / 255;
+
+        // Auto-lift darker phone video exposure so finale glows bright ice-white
+        if (finaleMix > 0.01) {
+          const lifted = clamp((lumRaw - 0.04) / 0.56, 0, 1);
+          lumRaw = lerp(lumRaw, Math.pow(lifted, 0.86), finaleMix);
+        }
 
         // Contrast + brightness curve anchored slightly below midtone to preserve rich blacks
         let l = (lumRaw - 0.42) * contrast + 0.42;
@@ -699,10 +781,11 @@
         // Gentle S-lift for crisp eye sparkle
         l = Math.pow(l, 0.94);
 
-        // Soft elliptical vignette for user uploads
+        // Soft elliptical vignette for user uploads & finale video framing
         const r2 = nx * nx * 0.72 + ny2 * 0.95;
-        if (r2 > 0.78) {
-          l *= clamp(1 - (r2 - 0.78) * 0.45, 0.2, 1);
+        if (r2 > 0.72) {
+          const strength = lerp(0.45, 0.78, finaleMix);
+          l *= clamp(1 - (r2 - 0.72) * strength, 0.08, 1);
         }
 
         const idx = (l * 255) | 0;
@@ -853,28 +936,12 @@
       state.camZoom = Math.exp(logZ);
       state.camX = 0;
       state.camY = lerp(heroOffsetY, 0, p);
-    } else if (t < 9.0) {
-      // Scene 3: Wide living glowing portrait with delicate breath
-      const p = smoothstep(3.65, 9.0, t);
-      state.camZoom = lerp(1.0, 1.05, p);
-      state.camX = Math.sin(t * 0.45) * 8;
-      state.camY = Math.cos(t * 0.35) * 5;
-    } else if (t < 11.4) {
-      // Scene 4: Poetic dive into the eye revealing individual readable words
-      const p = easeInOutCubic((t - 9.0) / 2.4);
-      const targetEyeX = WORLD_W * 0.16;
-      const targetEyeY = -WORLD_H * 0.02;
-      const logZ = lerp(Math.log(1.05), Math.log(2.85), p);
-      state.camZoom = Math.exp(logZ);
-      state.camX = lerp(0, targetEyeX, p);
-      state.camY = lerp(0, targetEyeY, p);
     } else if (t < TIMELINE_END) {
-      // Scene 5: Graceful glide back to full luminous frame
-      const p = easeOutQuart((t - 11.4) / (TIMELINE_END - 11.4));
-      const logZ = lerp(Math.log(2.85), Math.log(1.0), p);
-      state.camZoom = Math.exp(logZ);
-      state.camX = lerp(WORLD_W * 0.16, 0, p);
-      state.camY = lerp(-WORLD_H * 0.02, 0, p);
+      // Scene 3: Wide living portrait transitioning smoothly into her real finale video
+      const p = smoothstep(3.65, TIMELINE_END, t);
+      state.camZoom = lerp(1.0, 1.06, p);
+      state.camX = Math.sin(t * 0.38) * 6;
+      state.camY = Math.cos(t * 0.3) * 4;
     } else {
       if (state.loop) {
         restartTimeline();
@@ -904,7 +971,10 @@
     const eyesOpen = getEyesOpenAmount();
     const isAnimatedSource =
       state.sourceType === "video" ||
-      (state.sourceType === "default" && (eyesOpen < 0.995 || state.elapsedSec - state.blinkStart < 0.45));
+      (state.sourceType === "default" &&
+        (eyesOpen < 0.995 ||
+          state.elapsedSec - state.blinkStart < 0.45 ||
+          getFinaleVideoMix() > 0.01));
 
     // Recompute mosaic when dirty, when video plays, or periodically for subtle living shimmer
     if (state.gradeDirty || isAnimatedSource || Math.floor(state.elapsedSec * 12) !== state._lastShimmerTick) {
@@ -1045,7 +1115,15 @@
     state.prevLogZoom = Math.log(18.0);
     state.lastCaption = "__reset__";
     state.lastCodeKey = "";
+    state.finaleVideoStarted = false;
     zoomHint.classList.remove("visible");
+
+    if (defaultFinaleVideo) {
+      try {
+        defaultFinaleVideo.pause();
+        defaultFinaleVideo.currentTime = 0;
+      } catch (_) {}
+    }
 
     if (state.sourceType === "video") {
       try {
@@ -1077,6 +1155,11 @@
 
   function loadUserFile(file) {
     if (!file) return;
+    if (defaultFinaleVideo) {
+      try {
+        defaultFinaleVideo.pause();
+      } catch (_) {}
+    }
     if (state.videoUrl) {
       URL.revokeObjectURL(state.videoUrl);
       state.videoUrl = null;
